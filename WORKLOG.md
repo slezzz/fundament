@@ -2,6 +2,27 @@
 
 Newest first. One entry per pass.
 
+## 2026-11-30 — Store switches reach Chrome again (1.2.1)
+
+- Hypothesis: The published 1.2.0 store package names rulesets that its manifest does not declare. Chrome rejects the whole `updateEnabledRulesets` call, and `applySettings` stops before pause, allowlist, and blocklist are written.
+- Result: Confirmed against the unpacked 1.2.0 zip (`05476c24…`), Edge. `UPDATE_SETTINGS`, `PAUSE_SITE`, and `ADD_BLOCKLIST` each answered `Invalid ruleset id: trackers-extended.`. Neither the pause rule nor the blocklist rule existed afterwards. The user saw the same error in `chrome://extensions` on the store install.
+- Fix: `rulesetUpdateFor` keeps only ids that `chrome.runtime.getManifest()` declares. `applySettings` runs every step even after a failure and throws the first failure at the end.
+- Evidence: The new test in `tests/e2e/store-free.spec.ts` was red against the 1.2.0 zip and is green against `4174fa3e…`. `tests/unit/store-surface.test.ts`: 333 unit tests, corpus ceilings held. Edge: 51 dev E2E, 50 store-zip E2E, `test:perf` 1 passed. `release:check` green, `npm audit` 0.
+- Audit of the same class: `chrome.scripting` is behind `isStorePack()`. `onMessageExternal` refuses anything that is not a license activation, and the store has no activation origin. No other API call needs something that `storeManifest()` removes.
+- No static release guard was added. The ruleset names still appear in `background.js` because the full build uses them. A string search would flag the fixed zip too. The E2E against the zip is the guard.
+
+### Self-check
+
+- Real user, real attack: A user whose bank site breaks presses pause, and in 1.2.0 nothing changed. In 1.2.1 the pause rule is in Chrome. Measured, not assumed.
+- Five-minute bypass: Add another ruleset to `storeManifest()`'s cut list. `rulesetUpdateFor` drops it without a code change, and the store E2E still checks the visible switches.
+- False alarm: No scoring change. Corpus ceilings unchanged.
+- Simpler or more complicated: One filter function and a step wrapper. The wrapper keeps the escape hatch independent of the rulesets.
+- AGENTS.md: No weight, threshold, permission, or network change. DNR priorities unchanged.
+- Would I defend it: Yes. The red test reproduces the exact error the user saw on the store install.
+- Open doubt: Why the 1.2.0 store E2E missed it. They tested detection with default rulesets and never changed a setting. That gap is now closed for tracker blocking, HTTPS for whole pages, pause, and blocklist, not for every switch.
+
+Urteil: BEHALTEN
+
 ## 2026-11-26 — A second phishing source stays a question
 
 - Phishing.Database has not moved since 2026-10-02. The live feed was empty on 2026-11-26 (0 hosts). That is a backlog row, not a new download.

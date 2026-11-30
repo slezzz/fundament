@@ -159,4 +159,4 @@ Do not use: “100% protection”, “unhackable”, “military-grade”, “AI
 
 ## Release notes
 
-SHA-256 of `fundament-store.zip`: `05476c249d9d485daa8fd4690280061bff589610b1c80f70efbfd7d8658cde6f`
+SHA-256 of `fundament-store.zip`: `4174fa3e93a24dfa126eee65533d19e17e4239b22a167ea5d0157eee5887ca66`

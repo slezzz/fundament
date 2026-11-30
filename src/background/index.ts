@@ -116,34 +116,49 @@ async function applySettings(settings: Settings): Promise<void> {
   const entitlements = await resolveEntitlements(settings);
   eventLimits = entitlements;
   telemetryEnabled = settings.telemetry;
-  await applyNetworkRulesets({
-    trackerCore: settings.trackerBlocking,
-    adsExtra: settings.trackerBlocking,
-    trackerExtended: settings.trackerBlocking && entitlements.extendedTrackers,
-    trackerPlus: settings.trackerBlocking && entitlements.plusTrackers,
-    httpsUpgrade: settings.httpsUpgrade,
-    httpsUpgradePages: settings.httpsUpgradePages,
-    threatsCore: settings.threatProtection,
-    threatsFeed: settings.threatProtection && settings.iocFeeds,
-    stripTrackingParams: settings.stripTrackingParams,
-    globalPrivacyControl: settings.globalPrivacyControl,
-    clickjackHeaders: settings.cspReinforce,
-  });
-  const pauses = await loadPauses();
-  const packHosts = settings.trackerBlocking && entitlements.filterPack ? await loadPackHosts() : [];
-  const iocHosts = settings.iocFeeds && settings.threatProtection ? (await loadIocState()).current?.hosts ?? [] : [];
-  const liveHosts = settings.liveFeed && settings.threatProtection ? (await loadLiveFeed()).hosts : [];
-  await syncDynamicLists(
-    settings.allowlist,
-    settings.threatProtection ? settings.blocklist : [],
-    pauses.map((p) => p.host),
-    packHosts,
-    iocHosts,
-    liveHosts,
+  // Each step runs even if an earlier one failed: pause, allowlist, and blocklist must not
+  // depend on the rulesets. The first failure is still thrown, so the caller reports it.
+  const failures: unknown[] = [];
+  const step = async (run: () => Promise<void>): Promise<void> => {
+    try {
+      await run();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  await step(() =>
+    applyNetworkRulesets({
+      trackerCore: settings.trackerBlocking,
+      adsExtra: settings.trackerBlocking,
+      trackerExtended: settings.trackerBlocking && entitlements.extendedTrackers,
+      trackerPlus: settings.trackerBlocking && entitlements.plusTrackers,
+      httpsUpgrade: settings.httpsUpgrade,
+      httpsUpgradePages: settings.httpsUpgradePages,
+      threatsCore: settings.threatProtection,
+      threatsFeed: settings.threatProtection && settings.iocFeeds,
+      stripTrackingParams: settings.stripTrackingParams,
+      globalPrivacyControl: settings.globalPrivacyControl,
+      clickjackHeaders: settings.cspReinforce,
+    }),
   );
-  await applyBrowserHardening(settings.hardenBrowser);
-  await applyNotificationPromptBlock(settings.blockNotificationPrompts);
-  await syncFingerprintShield(settings.fingerprintShield, settings.allowlist);
+  await step(async () => {
+    const pauses = await loadPauses();
+    const packHosts = settings.trackerBlocking && entitlements.filterPack ? await loadPackHosts() : [];
+    const iocHosts = settings.iocFeeds && settings.threatProtection ? (await loadIocState()).current?.hosts ?? [] : [];
+    const liveHosts = settings.liveFeed && settings.threatProtection ? (await loadLiveFeed()).hosts : [];
+    await syncDynamicLists(
+      settings.allowlist,
+      settings.threatProtection ? settings.blocklist : [],
+      pauses.map((p) => p.host),
+      packHosts,
+      iocHosts,
+      liveHosts,
+    );
+  });
+  await step(() => applyBrowserHardening(settings.hardenBrowser));
+  await step(() => applyNotificationPromptBlock(settings.blockNotificationPrompts));
+  await step(() => syncFingerprintShield(settings.fingerprintShield, settings.allowlist));
+  if (failures.length > 0) throw failures[0];
 }
 
 /* -------------------------------------------- fingerprint shield (MAIN world) */

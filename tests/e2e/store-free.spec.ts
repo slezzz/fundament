@@ -2,7 +2,7 @@
  * The first store package is the free product. Pro is not on any of its pages.
  * Builds its own directory so the other end-to-end tests can keep using dist/.
  */
-import { test, expect, chromium, type BrowserContext, type Page } from "@playwright/test";
+import { test, expect, chromium, type BrowserContext, type Page, type Worker } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
@@ -48,6 +48,7 @@ test.describe.configure({ mode: "serial", timeout: 180_000 });
 let context: BrowserContext;
 let profile = "";
 let origin = "";
+let worker: Worker;
 
 test.beforeAll(async () => {
   if (!packedDir) buildStoreExtension();
@@ -74,7 +75,7 @@ test.beforeAll(async () => {
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
   });
   const ready = context.serviceWorkers().find((worker) => worker.url().startsWith("chrome-extension://"));
-  const worker = ready ?? await context.waitForEvent("serviceworker", {
+  worker = ready ?? await context.waitForEvent("serviceworker", {
     timeout: 20_000,
     predicate: (candidate) => candidate.url().startsWith("chrome-extension://"),
   });
@@ -132,4 +133,56 @@ test("the packed store build has no Pro, upgrade, or license field", async () =>
   }
   const warning = await openExtensionPage("warning.html");
   await expectFree(warning, "warning");
+});
+
+/** Sends a message the way the popup and the options page do, and returns the worker's answer. */
+async function sendFromPage(page: Page, message: unknown): Promise<{ type: string; message?: string }> {
+  return page.evaluate((body) => chrome.runtime.sendMessage(body), message);
+}
+
+async function enabledRulesets(): Promise<string[]> {
+  return (await worker.evaluate(() => chrome.declarativeNetRequest.getEnabledRulesets())).sort();
+}
+
+async function dynamicRuleText(): Promise<string> {
+  return JSON.stringify(await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules()));
+}
+
+test("settings switches, pause, and the blocklist reach Chrome in the packed store build", async () => {
+  const page = await openExtensionPage("options.html");
+  const before = await enabledRulesets();
+  expect(before).toContain("trackers-core");
+  expect(before).not.toContain("https-upgrade-pages");
+
+  // Switching a ruleset must not fail: the store manifest has no Pro rulesets.
+  const switched = await sendFromPage(page, {
+    type: "UPDATE_SETTINGS",
+    patch: { trackerBlocking: false, httpsUpgradePages: true },
+  });
+  expect(switched.type, switched.message).toBe("SETTINGS");
+  const after = await enabledRulesets();
+  expect(after).not.toContain("trackers-core");
+  expect(after).not.toContain("ads-extra");
+  expect(after).toContain("https-upgrade-pages");
+
+  // Pause and the user's blocklist are dynamic rules written after the rulesets.
+  const paused = await sendFromPage(page, { type: "PAUSE_SITE", host: "paused.example", minutes: 5 });
+  expect(paused.type, paused.message).toBe("OK");
+  const blocked = await sendFromPage(page, { type: "ADD_BLOCKLIST", host: "blocked.example" });
+  expect(blocked.type, blocked.message).toBe("OK");
+  const rules = await dynamicRuleText();
+  expect(rules).toContain("paused.example");
+  expect(rules).toContain("blocked.example");
+
+  const restored = await sendFromPage(page, {
+    type: "UPDATE_SETTINGS",
+    patch: { trackerBlocking: true, httpsUpgradePages: false },
+  });
+  expect(restored.type, restored.message).toBe("SETTINGS");
+  await sendFromPage(page, { type: "RESUME_SITE", host: "paused.example" });
+  await sendFromPage(page, { type: "REMOVE_BLOCKLIST", host: "blocked.example" });
+  expect(await enabledRulesets()).toEqual(before);
+  const cleared = await dynamicRuleText();
+  expect(cleared).not.toContain("paused.example");
+  expect(cleared).not.toContain("blocked.example");
 });

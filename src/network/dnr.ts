@@ -45,6 +45,28 @@ function push(enable: string[], disable: string[], id: string, on: boolean): voi
   (on ? enable : disable).push(id);
 }
 
+/**
+ * Chrome rejects the whole updateEnabledRulesets call when one id is not in the manifest.
+ * The store manifest drops the Pro rulesets, so only ids the running manifest declares are sent.
+ */
+export function rulesetUpdateFor(
+  enableRulesetIds: readonly string[],
+  disableRulesetIds: readonly string[],
+  declared: ReadonlySet<string>,
+): { enableRulesetIds: string[]; disableRulesetIds: string[] } {
+  return {
+    enableRulesetIds: enableRulesetIds.filter((id) => declared.has(id)),
+    disableRulesetIds: disableRulesetIds.filter((id) => declared.has(id)),
+  };
+}
+
+function declaredRulesetIds(): Set<string> {
+  const manifest = chrome.runtime.getManifest() as {
+    declarative_net_request?: { rule_resources?: { id: string }[] };
+  };
+  return new Set((manifest.declarative_net_request?.rule_resources ?? []).map((resource) => resource.id));
+}
+
 export async function applyNetworkRulesets(options: {
   trackerCore: boolean;
   adsExtra: boolean;
@@ -71,10 +93,9 @@ export async function applyNetworkRulesets(options: {
   push(enableRulesetIds, disableRulesetIds, TRACKING_PARAMS_RULESET_ID, options.stripTrackingParams);
   push(enableRulesetIds, disableRulesetIds, PRIVACY_HEADERS_RULESET_ID, options.globalPrivacyControl);
   push(enableRulesetIds, disableRulesetIds, CLICKJACK_HEADERS_RULESET_ID, options.clickjackHeaders);
-  await chrome.declarativeNetRequest.updateEnabledRulesets({
-    enableRulesetIds,
-    disableRulesetIds,
-  });
+  await chrome.declarativeNetRequest.updateEnabledRulesets(
+    rulesetUpdateFor(enableRulesetIds, disableRulesetIds, declaredRulesetIds()),
+  );
 }
 
 function warningRedirect(reason: string): chrome.declarativeNetRequest.RuleAction {

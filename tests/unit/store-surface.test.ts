@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { storeManifest } from "@billing/storeManifest";
+import { rulesetUpdateFor } from "@network/dnr";
 
 const manifest = JSON.parse(readFileSync("src/manifest.json", "utf8")) as {
   permissions: string[];
@@ -15,6 +16,29 @@ const de = readFileSync("pages/privacy/de.html", "utf8");
 const listing = readFileSync("STORE_LISTING.md", "utf8");
 
 describe("free store surface", () => {
+  it("never asks Chrome to switch a ruleset the store manifest does not declare", () => {
+    type Rules = { declarative_net_request: { rule_resources: { id: string }[] } };
+    const full = JSON.parse(readFileSync("src/manifest.json", "utf8")) as Rules;
+    const fullIds = full.declarative_net_request.rule_resources.map((rule) => rule.id);
+    const storeIds = new Set(storeManifest(full).declarative_net_request.rule_resources.map((rule) => rule.id));
+    expect(storeIds.has("trackers-extended")).toBe(false);
+    expect(storeIds.has("trackers-plus")).toBe(false);
+
+    const asked = { on: ["trackers-core", "trackers-extended"], off: ["trackers-plus", "https-upgrade-pages"] };
+    expect(rulesetUpdateFor(asked.on, asked.off, storeIds)).toEqual({
+      enableRulesetIds: ["trackers-core"],
+      disableRulesetIds: ["https-upgrade-pages"],
+    });
+    // Every ruleset the store package declares can still be switched.
+    const all = rulesetUpdateFor(fullIds, [], storeIds).enableRulesetIds;
+    expect(new Set(all)).toEqual(storeIds);
+    // The full build keeps the Pro rulesets.
+    expect(rulesetUpdateFor(asked.on, asked.off, new Set(fullIds))).toEqual({
+      enableRulesetIds: asked.on,
+      disableRulesetIds: asked.off,
+    });
+  });
+
   it("keeps every locale name and description inside the store limits", () => {
     const root = resolve("public/_locales");
     const languages = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());

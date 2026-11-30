@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 — 2026-11-30
+
+### Fixed
+- In the 1.2.0 store package, settings switches, pause, the allowlist, and the blocklist had no effect. The store manifest leaves out the Pro rulesets `trackers-extended` and `trackers-plus`, but every settings change still named them. Chrome rejects the whole `updateEnabledRulesets` call when one id is unknown ("Invalid ruleset id"), and the error stopped the steps after it, including the dynamic rules for pause, allowlist, and blocklist. The defaults stayed on, so phishing lists, tracker blocking, and HTTPS upgrade kept working. Turning a switch off did nothing, and "HTTPS for whole pages" and the clickjacking headers could not be turned on.
+- Fundament now sends only ruleset ids that the running manifest declares (`rulesetUpdateFor` in `src/network/dnr.ts`). Each step of applying settings runs even if an earlier step fails, and the first failure is still reported.
+- `tests/e2e/store-free.spec.ts` runs against the unpacked store zip. It switches tracker blocking off and HTTPS for whole pages on, then reads `getEnabledRulesets()`. It pauses a site, adds a blocklist host, and reads the dynamic rules. This test failed against the 1.2.0 zip with the same error. `tests/unit/store-surface.test.ts` checks that no undeclared ruleset id reaches Chrome. Weights unchanged.
+
 ## 1.2.0 — 2026-11-24
 
 The first Chrome Web Store package is the free product. Pro is not on its pages and cannot be switched on. `npm run build` can still show Pro. Weights unchanged.
